@@ -1,0 +1,98 @@
+# Build the v1.1.0.0 release firmware with Mbed TLS 3.6.6.
+#
+# Baseline unchanged from the release note:
+#   Matter 23123f5786f7917427b5b1e985a28b29125bf1db (dev-tl3238x_prj_v1.6.1)
+#   Zephyr 80de0ea4045869967c6b8e3d86b761955b1c981b (dev-tl3238x_prj_v4.1)
+# Only the mbedtls module revision is overridden (3.6.2 -> 3.6.6).
+#
+# Produces the three files needed for flashing and OTA testing:
+#   zephyr/merged.bin (flash), zephyr/matter.ota (OTA), zephyr/zephyr.bin
+
+name: Release firmware v1.1.0.0 (mbedtls 3.6.6)
+
+on:
+    push:
+        branches:
+            - 'ci/**'
+        paths:
+            - '.github/workflows/release-firmware.yaml'
+    workflow_dispatch:
+
+env:
+    CHIP_NO_LOG_TIMESTAMPS: true
+    TELINK_ZEPHYR_REV: 80de0ea4045869967c6b8e3d86b761955b1c981b
+    MBEDTLS_REV: 11c0f18ab888fed4363eeeb43fd734246dc3c93b
+
+jobs:
+    build:
+        name: ${{ matrix.name }}
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: lighting-4m-ota-v1
+                      board: tl3238x
+                      app: examples/lighting-app/telink
+                      args: '-DFLASH_SIZE=4m'
+                    - name: lighting-4m-ota-v2
+                      board: tl3238x
+                      app: examples/lighting-app/telink
+                      args: '-DFLASH_SIZE=4m -DCONFIG_CHIP_DEVICE_SOFTWARE_VERSION=2'
+                    - name: light-switch-retention-ota-lzma-v1
+                      board: tl3238x_retention
+                      app: examples/light-switch-app/telink
+                      args: ''
+                    - name: light-switch-retention-ota-lzma-v2
+                      board: tl3238x_retention
+                      app: examples/light-switch-app/telink
+                      args: '-DCONFIG_CHIP_DEVICE_SOFTWARE_VERSION=2'
+
+        container:
+            image: ghcr.io/project-chip/chip-build-telink@sha256:82a785fc06f42a2589415223defd06d1fe6a6ef43148fc3840518b1b23820c9f
+            volumes:
+                - "/:/runner-root-volume"
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v6
+              with:
+                  fetch-depth: 1
+
+            - name: Checkout submodules & Bootstrap
+              uses: ./.github/actions/checkout-submodules-and-bootstrap
+              with:
+                  platform: telink
+
+            - name: Pin Telink Zephyr and modules to the release revision
+              run: |
+                  scripts/run_in_build_env.sh "python3 scripts/tools/telink/update_zephyr.py $TELINK_ZEPHYR_REV"
+
+            - name: Override Mbed TLS to 3.6.6
+              shell: bash
+              run: |
+                  MBEDTLS_DIR="${TELINK_ZEPHYR_BASE}/../modules/crypto/mbedtls"
+                  URL="$(git -C "$MBEDTLS_DIR" remote get-url origin 2>/dev/null || echo https://github.com/zephyrproject-rtos/mbedtls)"
+                  git -C "$MBEDTLS_DIR" fetch --depth=2 "$URL" "refs/tags/zephyr_mbedtls_v3.6.6"
+                  git -C "$MBEDTLS_DIR" reset --hard "$MBEDTLS_REV"
+                  git -C "$MBEDTLS_DIR" log -1 --oneline
+                  grep -E 'mbed_tls:' "$MBEDTLS_DIR/zephyr/module.yml"
+
+            - name: Build
+              shell: bash
+              run: |
+                  export ZEPHYR_BASE="$TELINK_ZEPHYR_BASE"
+                  source "$ZEPHYR_BASE/zephyr-env.sh"
+                  scripts/run_in_build_env.sh "west build -p always -b ${{ matrix.board }} -d out/${{ matrix.name }} ${{ matrix.app }} -- ${{ matrix.args }}"
+                  ls -l "out/${{ matrix.name }}/zephyr/merged.bin" "out/${{ matrix.name }}/zephyr/matter.ota" "out/${{ matrix.name }}/zephyr/zephyr.bin"
+
+            - name: Upload firmware
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: fw-${{ matrix.name }}
+                  if-no-files-found: warn
+                  path: |
+                      out/${{ matrix.name }}/zephyr/merged.bin
+                      out/${{ matrix.name }}/zephyr/matter.ota
+                      out/${{ matrix.name }}/zephyr/zephyr.bin
