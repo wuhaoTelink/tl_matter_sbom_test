@@ -81,7 +81,12 @@ jobs:
             - name: Build
               shell: bash
               run: |
+                  # Same wiring as scripts/tools/telink/sbom_build.sh
+                  export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
                   export ZEPHYR_BASE="$TELINK_ZEPHYR_BASE"
+                  if [ -n "${TELINK_ZEPHYR_SDK_DIR:-}" ]; then
+                    export ZEPHYR_SDK_INSTALL_DIR="$TELINK_ZEPHYR_SDK_DIR"
+                  fi
                   source "$ZEPHYR_BASE/zephyr-env.sh"
                   scripts/run_in_build_env.sh "west build -p always -b ${{ matrix.board }} -d out/${{ matrix.name }} ${{ matrix.app }} -- ${{ matrix.args }}"
                   ls -l "out/${{ matrix.name }}/zephyr/merged.bin" "out/${{ matrix.name }}/zephyr/matter.ota" "out/${{ matrix.name }}/zephyr/zephyr.bin"
