@@ -26,19 +26,6 @@ name: Telink Build + SBOM
 
 on:
     workflow_dispatch:
-        inputs:
-            board:
-                # This pair (retention board + light-switch-app) is the
-                # combination validated end to end. A Matter image does not fit
-                # the plain tl3238x map (0xab000); other applications may set
-                # their own slot size. Replace with your release configuration.
-                description: "Zephyr board target (example value; adjust to your board)"
-                required: true
-                default: tl3238x_retention
-            app:
-                description: "Example source dir (relative to repo root)"
-                required: true
-                default: examples/light-switch-app/telink
     push:
         branches:
             # Replace with the branch you actually push to; ci/** works out of the box.
@@ -66,8 +53,25 @@ env:
 
 jobs:
     build-sbom:
-        name: Build + SBOM (${{ github.event.inputs.board || 'tl3238x_retention' }})
+        name: Build + SBOM (${{ matrix.config }})
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                # One SBOM per shipped firmware. TLSR9268M runs fully powered
+                # (plain tl3238x, 4 MB flash); TL3238C uses the retention map.
+                # Each pair produces its own delivery bundle.
+                include:
+                    - config: lighting-9268m
+                      board: tl3238x
+                      app: examples/lighting-app/telink
+                      extra_cmake_args: -DFLASH_SIZE=4m
+                      product_name: Telink Matter lighting-app (TLSR9268M)
+                    - config: switch-3238c
+                      board: tl3238x_retention
+                      app: examples/light-switch-app/telink
+                      extra_cmake_args: ""
+                      product_name: Telink Matter light-switch-app (TL3238C)
 
         container:
             # Digest of ghcr.io/project-chip/chip-build-telink:200, the image the
@@ -119,7 +123,7 @@ jobs:
 
             - name: Build example and generate SPDX SBOM
               run: |
-                  ./scripts/run_in_build_env.sh "bash scripts/tools/telink/sbom_build.sh '${{ github.event.inputs.board || 'tl3238x_retention' }}' '${{ github.event.inputs.app || 'examples/light-switch-app/telink' }}' 'out/telink-build' 'out/sbom'"
+                  ./scripts/run_in_build_env.sh "bash scripts/tools/telink/sbom_build.sh '${{ matrix.board }}' '${{ matrix.app }}' 'out/telink-build' 'out/sbom' '${{ matrix.extra_cmake_args }}'"
 
             # Evidence for VEX triage: the mbedtls feature switches that were
             # actually compiled into this firmware, taken from the generated
@@ -183,7 +187,7 @@ jobs:
 
             - name: Convert SBOM to CycloneDX
               run: |
-                  python3 scripts/tools/telink/spdx_to_cyclonedx.py out/sbom/enriched -o out/sbom/telink-matter.cdx.json
+                  python3 scripts/tools/telink/spdx_to_cyclonedx.py out/sbom/enriched -o out/sbom/telink-matter.cdx.json --product-name "${{ matrix.product_name }}"
 
             # SPDX JSON views, a file-level pair and a dependency graph, all
             # derived from the same enriched documents.
@@ -299,7 +303,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-manifest
+                  name: telink-sbom-manifest-${{ matrix.config }}
                   if-no-files-found: warn
                   path: |
                       out/delivery/manifest.json
@@ -325,7 +329,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-firmware
+                  name: telink-firmware-${{ matrix.config }}
                   if-no-files-found: warn
                   path: |
                       out/telink-build/zephyr/zephyr.elf
@@ -336,7 +340,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-spdx-raw
+                  name: telink-sbom-spdx-raw-${{ matrix.config }}
                   if-no-files-found: warn
                   path: out/sbom/*.spdx
 
@@ -344,7 +348,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-spdx-enriched
+                  name: telink-sbom-spdx-enriched-${{ matrix.config }}
                   if-no-files-found: warn
                   path: out/sbom/enriched/*.spdx
 
@@ -352,7 +356,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-cyclonedx
+                  name: telink-sbom-cyclonedx-${{ matrix.config }}
                   if-no-files-found: warn
                   path: out/sbom/*.cdx.json
 
@@ -360,7 +364,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-review
+                  name: telink-sbom-review-${{ matrix.config }}
                   if-no-files-found: warn
                   path: |
                       out/sbom/review/sbom-review.csv
@@ -374,7 +378,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-vuln
+                  name: telink-sbom-vuln-${{ matrix.config }}
                   if-no-files-found: warn
                   path: out/sbom/vuln/*.txt
 
@@ -382,6 +386,6 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: telink-sbom-delivery
+                  name: telink-sbom-delivery-${{ matrix.config }}
                   if-no-files-found: warn
                   path: out/telink-sbom-delivery.zip

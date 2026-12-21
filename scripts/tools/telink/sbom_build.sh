@@ -22,7 +22,7 @@
 # Matter shells out to GN/ninja/python from that environment:
 #
 #   ./scripts/run_in_build_env.sh \
-#       "bash scripts/tools/telink/build_with_sbom.sh <board> <app-dir> <build-dir> <sbom-dir>"
+#       "bash scripts/tools/telink/sbom_build.sh <board> <app-dir> <build-dir> <sbom-dir> [extra-cmake-args]"
 #
 # The SPDX generation relies on Zephyr's built-in `west spdx` command (zspdx),
 # which walks the CMake file-based API codemodel. That query file has to exist
@@ -34,6 +34,10 @@ BOARD="${1:?board required, e.g. tl3238x}"
 APP_DIR="${2:?app source dir required, e.g. examples/lighting-app/telink}"
 BUILD_DIR="${3:?build dir required, e.g. out/tl3238x-lighting}"
 SBOM_DIR="${4:?sbom output dir required, e.g. out/sbom}"
+
+# Optional extra CMake arguments, e.g. "-DFLASH_SIZE=4m". Split on purpose:
+# west build expects each flag as its own argv element.
+EXTRA_CMAKE_ARGS="${5:-}"
 
 : "${TELINK_ZEPHYR_BASE:?TELINK_ZEPHYR_BASE is not set -- run this inside the Telink build container}"
 
@@ -101,7 +105,8 @@ west spdx --init --build-dir="$BUILD_DIR"
 # This mirrors Zephyr's own SBOM test, which sets exactly this one option:
 #   tests/application_development/software_bill_of_materials/prj.conf
 echo "=== [2/3] west build -b $BOARD"
-west build -d "$BUILD_DIR" -b "$BOARD" "$APP_DIR" -- -DCONFIG_BUILD_OUTPUT_META=y
+# shellcheck disable=SC2086  # word splitting of EXTRA_CMAKE_ARGS is intended
+west build -d "$BUILD_DIR" -b "$BOARD" "$APP_DIR" -- -DCONFIG_BUILD_OUTPUT_META=y ${EXTRA_CMAKE_ARGS}
 
 # The file is NOT called zephyr_meta.yml -- that is only the wording of zspdx's
 # error message. Zephyr computes KERNEL_META_NAME=${KERNEL_NAME}.meta in
