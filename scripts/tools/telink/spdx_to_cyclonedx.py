@@ -146,8 +146,12 @@ def main():
     ap.add_argument("sbom_dir", help="directory of enriched *.spdx documents")
     ap.add_argument("-o", "--output", required=True, help="CycloneDX JSON output path")
     ap.add_argument("--product-name", default="Telink Matter lighting-app (tl3238x)")
-    ap.add_argument("--product-version", default="1.5.0")
+    ap.add_argument("--product-version", default="1.1.0.0")
     ap.add_argument("--product-license", default="Apache-2.0")
+    ap.add_argument("--author",
+                    default="Telink Semiconductor (Shanghai) Co., Ltd.",
+                    help="issuing organization, emitted as metadata.authors, "
+                         "supplier and manufacture (default: %(default)s)")
     ap.add_argument("--include-all", action="store_true",
                     help="also emit build-internal CMake targets (no purl)")
     args = ap.parse_args()
@@ -185,6 +189,11 @@ def main():
         "version": 1,
         "metadata": {
             "timestamp": timestamp,
+            # PRE-5-RQ-08: the CycloneDX document must name who issued it.
+            # The customer asked for an organization, not a person.
+            "authors": [{"name": args.author}],
+            "supplier": {"name": args.author},
+            "manufacture": {"name": args.author},
             "tools": [{"vendor": "Zephyr Project", "name": "zspdx",
                        "externalReferences": [
                            {"type": "website",
@@ -198,6 +207,7 @@ def main():
                 "bom-ref": root_ref,
                 "name": args.product_name,
                 "version": args.product_version,
+                "supplier": {"name": args.author},
                 "licenses": [{"license": {"id": args.product_license}}],
             },
         },

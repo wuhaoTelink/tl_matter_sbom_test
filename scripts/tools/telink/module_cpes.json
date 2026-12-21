@@ -40,9 +40,9 @@
     },
     "telink-semi/xz": {
       "cpe": "cpe:2.3:a:tukaani:xz:5.5.0:*:*:*:*:*:*:*",
-      "revision": "831f338fd6784661d3bec62fd01060ee4d7d373d",
-      "version_source": "src/liblzma/api/lzma/version.h in the pinned revision: LZMA_VERSION 5.5.0, stability ALPHA -- a development snapshot between the 5.4 and 5.6 releases, not a published tarball",
-      "evidence": "Grype 0.122.0 matches 3 CVEs against this CPE: CVE-2025-31115, CVE-2024-47611, CVE-2026-34743. The repository is a fork of tukaani-project/xz (its homepage is tukaani.org/xz), so the upstream product identity is not in doubt even though the fork is Telink's."
+      "revision": "053c1629f452b43339e7cd5c66fc89a143f4827a",
+      "version_source": "src/liblzma/api/lzma/version.h at the revision this build pins (053c1629, 2025-02-10): LZMA_VERSION 5.5.0, stability ALPHA -- a development snapshot between the 5.4 and 5.6 releases, not a published tarball. The entry was first verified at 831f338f (2026-09-03), a later commit on the same branch; the version macros are unchanged.",
+      "evidence": "Grype 0.122.0 matches 3 CVEs against this CPE: CVE-2025-31115, CVE-2024-47611, CVE-2026-34743. Matching is by CPE product+version, and version.h is 5.5.0 at both revisions, so the same 3 CVEs apply; the CI Grype step re-confirms on the next build. The repository is a fork of tukaani-project/xz (its homepage is tukaani.org/xz), so the upstream product identity is not in doubt even though the fork is Telink's."
     }
   },
 

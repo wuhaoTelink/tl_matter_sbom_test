@@ -1,0 +1,89 @@
+{
+  "_comment": [
+    "Package version map for enrich_sbom.py.",
+    "Exact package names win, then prefixes for build-internal CMake targets,",
+    "then the first file's path prefix, finally default_version.",
+    "An entry with 'revision' is applied only while the package still sits at",
+    "that commit; if a pin moves, the version is skipped and reported so a",
+    "stale version is never asserted.",
+    "Build-internal targets with no upstream release inherit default_version,",
+    "the SDK release they were built from."
+  ],
+  "default_version": "1.1.0.0",
+  "components": {
+    "zephyr-sources": {
+      "version": "4.1.0",
+      "revision": "80de0ea4045869967c6b8e3d86b761955b1c981b"
+    },
+    "lzma-sources": {
+      "version": "5.5.0",
+      "revision": "053c1629f452b43339e7cd5c66fc89a143f4827a"
+    },
+    "hal-telink-sources": {
+      "version": "1.0.3.0",
+      "revision": "68f4d9ace874c2248a81cd30c6e59cf51e9174f9"
+    },
+    "mbedtls-sources": {
+      "version": "3.6.6",
+      "revision": "11c0f18ab888fed4363eeeb43fd734246dc3c93b"
+    },
+    "mcuboot-sources": {
+      "version": "2.1.0",
+      "revision": "07fec4f937873448bb1fea81abe5c582185ac035"
+    },
+    "openthread-sources": {
+      "version": "1.1.0-alpha",
+      "revision": "3ae741f95e7dfb391dec35c48742862049eb62e8"
+    },
+    "zcbor-sources": {
+      "version": "0.9.1",
+      "revision": "9b07780aca6fb21f82a241ba386ad9b379809337"
+    },
+    "chip-module-sources": {
+      "version": "1.6.1"
+    },
+    "matter-chip-sources": {
+      "version": "1.6.1"
+    },
+    "lzma-deps": {
+      "version": "5.5.0"
+    },
+    "hal-telink-deps": {
+      "version": "1.0.3.0"
+    },
+    "mbedtls-deps": {
+      "version": "3.6.6"
+    },
+    "mcuboot-deps": {
+      "version": "2.1.0"
+    },
+    "openthread-deps": {
+      "version": "1.1.0-alpha"
+    },
+    "zcbor-deps": {
+      "version": "0.9.1"
+    },
+    "chip-module-deps": {
+      "version": "1.6.1"
+    }
+  },
+  "prefixes": {
+    "..--modules--hal--telink": "1.0.3.0",
+    "..--modules--crypto--mbedtls": "3.6.6",
+    "..--modules--lib--openthread": "1.1.0-alpha",
+    "..--modules--lib--zcbor": "0.9.1",
+    "..--modules--lib--xz": "5.5.0",
+    "..--modules--lib--lzma": "5.5.0",
+    "..--bootloader--mcuboot": "2.1.0"
+  },
+  "file_prefixes": {
+    "./zephyr/": "4.1.0",
+    "./modules/hal/telink/": "1.0.3.0",
+    "./modules/crypto/mbedtls/": "3.6.6",
+    "./modules/lib/openthread/": "1.1.0-alpha",
+    "./modules/lib/zcbor/": "0.9.1",
+    "./modules/lib/xz/": "5.5.0",
+    "./modules/lib/lzma/": "5.5.0",
+    "./bootloader/mcuboot/": "2.1.0"
+  }
+}

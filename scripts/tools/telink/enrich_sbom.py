@@ -85,6 +85,16 @@ DEFAULT_LICENSE_MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 DEFAULT_CPE_MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "module_cpes.json")
 
+# Official versions for the components in the build. zspdx records the git
+# revision in PackageVersion and leaves about a hundred build-internal targets
+# without any version at all, which fails the "producer, name and version for
+# every component" requirement. See module_versions.json for the rules and for
+# why entries carry a revision.
+DEFAULT_VERSION_MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "module_versions.json")
+
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+
 # SPDX 2.3: PackageSupplier is [Person: | Organization: | NOASSERTION] <value>.
 _TYPED_PREFIXES = ("Person:", "Organization:", "NOASSERTION")
 
@@ -115,6 +125,74 @@ def load_cpe_map(path):
             continue
         valid[key] = entry
     return valid
+
+
+def load_version_map(path):
+    """Return {'default': str, 'components': {}, 'prefixes': {}, 'file_prefixes': {}}."""
+    if not path or not os.path.exists(path):
+        print(f"WARNING: version map {path!r} not found; versions will not be "
+              f"filled", file=sys.stderr)
+        return {"default": "", "components": {}, "prefixes": {},
+                "file_prefixes": {}}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+
+    components = {}
+    for name, entry in (data.get("components") or {}).items():
+        if not isinstance(entry, dict) or not str(entry.get("version") or "").strip():
+            print(f"WARNING: ignoring version map entry {name!r}: needs 'version'",
+                  file=sys.stderr)
+            continue
+        components[name] = entry
+
+    def mapping(key):
+        return {k: v for k, v in (data.get(key) or {}).items()
+                if isinstance(v, str) and v.strip()}
+
+    return {"default": str(data.get("default_version") or "").strip(),
+            "components": components,
+            "prefixes": mapping("prefixes"),
+            "file_prefixes": mapping("file_prefixes")}
+
+
+def version_for(name, lines, version_map, skipped):
+    """Return the official version for one package, or None to leave it alone.
+
+    Exact package name first, then name prefixes (build-internal CMake targets
+    that live inside a module), then the first file's path, then the default.
+    Entries carrying a revision are applied only while the package still sits
+    at that revision, so a moved pin stops the version instead of asserting a
+    stale one.
+    """
+    entry = (version_map.get("components") or {}).get(name)
+    if entry:
+        expected = str(entry.get("revision") or "").strip()
+        if expected:
+            # Prefer the VCS revision: after a first pass PackageVersion is the
+            # official version, but the download location still carries the
+            # commit this entry was verified against.
+            rev = revision_from_location(
+                field(lines, "PackageDownloadLocation") or "",
+                field(lines, "PackageVersion") or "")
+            if rev != expected:
+                skipped.append(f"{name}: pinned at {rev[:12] or '(no version)'}, "
+                               f"version map was verified at {expected[:12]}")
+                return None
+        return entry["version"]
+
+    for prefix, version in sorted((version_map.get("prefixes") or {}).items(),
+                                  key=lambda kv: -len(kv[0])):
+        if name.startswith(prefix):
+            return version
+
+    first_file = next((l.split(":", 1)[1].strip()
+                       for l in lines if l.startswith("FileName:")), "")
+    for prefix, version in sorted((version_map.get("file_prefixes") or {}).items(),
+                                  key=lambda kv: -len(kv[0])):
+        if first_file.startswith(prefix):
+            return version
+
+    return version_map.get("default") or None
 
 
 def module_cpe(lines, version, cpe_map, skipped):
@@ -286,13 +364,28 @@ def package_license_declared(lines, download_location, license_map):
     return license_map.get(f"{org}/{repo}")
 
 
-def enrich_block(lines, default_supplier, license_map, cpe_map=None, skipped=None):
+def enrich_block(lines, default_supplier, license_map, cpe_map=None,
+                 version_map=None, skipped=None):
     """Return new lines for one Package block with the missing fields filled."""
     name = field(lines, "PackageName") or "<unnamed>"
     version = field(lines, "PackageVersion") or ""
     dl = field(lines, "PackageDownloadLocation") or ""
 
     additions = {}  # field -> value, inserted after the block's leading fields
+
+    # --- PackageVersion --------------------------------------------------
+    #
+    # zspdx writes the 40-character git revision (sometimes with a '-off'
+    # state suffix) or nothing at all. Neither is a release version, and a
+    # missing version fails the "producer, name and version for every
+    # component" check, so replace a revision with the official version and
+    # keep the commit visible in PackageComment. The purl keeps the revision.
+    new_version = version_for(name, lines, version_map or {},
+                              skipped if skipped is not None else [])
+    if new_version and (not version or _SHA_RE.match(strip_state(version))):
+        additions["PackageVersion"] = new_version
+        if version:
+            additions["PackageComment"] = f"Source revision {strip_state(version)}"
 
     # --- PackageSupplier -------------------------------------------------
     #
@@ -332,6 +425,10 @@ def enrich_block(lines, default_supplier, license_map, cpe_map=None, skipped=Non
     if not additions:
         return lines, []
 
+    has_comment = any(l.startswith("PackageComment:") for l in lines)
+    # zspdx does not emit the version right after SPDXID (it comes after the
+    # download location), so check the whole block before inserting one there.
+    has_version = any(l.startswith("PackageVersion:") for l in lines)
     out = []
     inserted = set()
     for line in lines:
@@ -343,13 +440,35 @@ def enrich_block(lines, default_supplier, license_map, cpe_map=None, skipped=Non
             inserted.add("PackageLicenseDeclared")
             continue
 
-        out.append(line)
+        if key == "PackageVersion" and "PackageVersion" in additions:
+            out.append(f"PackageVersion: {additions['PackageVersion']}\n")
+            inserted.add("PackageVersion")
+        elif (key == "PackageComment" and "PackageComment" in additions
+              and "PackageComment" not in inserted):
+            out.append(line.rstrip("\n") + "; " + additions["PackageComment"] + "\n")
+            inserted.add("PackageComment")
+        else:
+            out.append(line)
+
+        # Insert a missing Version right after SPDXID. A replaced one keeps
+        # its original position.
+        if ("PackageVersion" in additions and "PackageVersion" not in inserted
+                and not has_version and key == "SPDXID"):
+            out.append(f"PackageVersion: {additions['PackageVersion']}\n")
+            inserted.add("PackageVersion")
 
         # Insert Supplier right after Version (or after SPDXID if no version).
-        if "PackageSupplier" in additions and not inserted & {"PackageSupplier"}:
+        if "PackageSupplier" in additions and "PackageSupplier" not in inserted:
             if key in ("PackageVersion", "SPDXID"):
                 out.append(f"PackageSupplier: {additions['PackageSupplier']}\n")
                 inserted.add("PackageSupplier")
+
+        # Record the replaced commit when the block has no comment yet.
+        if ("PackageComment" in additions and "PackageComment" not in inserted
+                and not has_comment
+                and key in ("PackageVersion", "PackageDownloadLocation")):
+            out.append(f"PackageComment: {additions['PackageComment']}\n")
+            inserted.add("PackageComment")
 
         # Insert the external refs after DownloadLocation so the VCS fields
         # stay together.
@@ -360,8 +479,12 @@ def enrich_block(lines, default_supplier, license_map, cpe_map=None, skipped=Non
                     inserted.add(ref)
 
     # Fallbacks if the anchor fields were absent.
+    if "PackageVersion" in additions and "PackageVersion" not in inserted:
+        out.insert(1, f"PackageVersion: {additions['PackageVersion']}\n")
     if "PackageSupplier" in additions and "PackageSupplier" not in inserted:
         out.insert(1, f"PackageSupplier: {additions['PackageSupplier']}\n")
+    if "PackageComment" in additions and "PackageComment" not in inserted:
+        out.append(f"PackageComment: {additions['PackageComment']}\n")
     for ref in ("ExternalRef", "ExternalRefCpe"):
         if ref in additions and ref not in inserted:
             out.append(f"ExternalRef: {additions[ref]}\n")
@@ -369,13 +492,51 @@ def enrich_block(lines, default_supplier, license_map, cpe_map=None, skipped=Non
     return out, sorted(additions)
 
 
-def process_document(text, default_supplier, license_map, cpe_map=None, skipped=None):
+def add_header_fields(header, creator, doc_version):
+    """Add the issuing organization and the document version to the header.
+
+    SPDX 2.3 allows several Creator lines (one Tool plus one Organization or
+    Person). It has no explicit document-version field, so the version is
+    recorded as DocumentComment, which every tag-value reader keeps.
+    """
+    lines = header.splitlines(keepends=True)
+
+    if creator:
+        value = creator.strip()
+        if not value.startswith(("Organization:", "Person:")):
+            value = f"Organization: {value}"
+        if not any(l.startswith("Creator:") and l.split(":", 1)[1].strip() == value
+                   for l in lines):
+            idx = max((i for i, l in enumerate(lines) if l.startswith("Creator:")),
+                      default=None)
+            if idx is None:
+                idx = max((i for i, l in enumerate(lines)
+                           if l.startswith("DocumentNamespace:")),
+                          default=len(lines) - 1)
+            lines.insert(idx + 1, f"Creator: {value}\n")
+
+    if doc_version:
+        comment = f"SBOM document version {doc_version}"
+        if not any(l.startswith("DocumentComment:") and comment in l
+                   for l in lines):
+            idx = max((i for i, l in enumerate(lines) if l.startswith("Created:")),
+                      default=len(lines) - 1)
+            lines.insert(idx + 1, f"DocumentComment: {comment}\n")
+
+    return "".join(lines)
+
+
+def process_document(text, default_supplier, license_map, cpe_map=None,
+                     version_map=None, creator=None, doc_version=None,
+                     skipped=None):
     header, blocks = split_blocks(text)
+    header = add_header_fields(header, creator, doc_version)
     out = [header]
-    stats = {"packages": 0, "supplier": 0, "license": 0, "purl": 0, "cpe": 0}
+    stats = {"packages": 0, "supplier": 0, "license": 0, "purl": 0, "cpe": 0,
+             "version": 0}
     for name, lines in blocks:
         new_lines, added = enrich_block(lines, default_supplier, license_map,
-                                       cpe_map, skipped)
+                                       cpe_map, version_map, skipped)
         out.append(f"##### Package: {name}\n")
         out.extend(new_lines)
         stats["packages"] += 1
@@ -387,6 +548,8 @@ def process_document(text, default_supplier, license_map, cpe_map=None, skipped=
             stats["purl"] += 1
         if "ExternalRefCpe" in added:
             stats["cpe"] += 1
+        if "PackageVersion" in added:
+            stats["version"] += 1
     return "".join(out), stats
 
 
@@ -434,6 +597,16 @@ def main():
     ap.add_argument("--cpe-map", default=DEFAULT_CPE_MAP,
                     help="team-maintained JSON of CPEs for modules whose "
                          "upstream declares none (default: %(default)s)")
+    ap.add_argument("--version-map", default=DEFAULT_VERSION_MAP,
+                    help="team-maintained JSON mapping packages to their "
+                         "official versions (default: %(default)s)")
+    ap.add_argument("--creator",
+                    default="Telink Semiconductor (Shanghai) Co., Ltd.",
+                    help="issuing organization added as an SPDX Creator line "
+                         "(default: %(default)s)")
+    ap.add_argument("--document-version", default="1",
+                    help="SBOM document version recorded as DocumentComment; "
+                         "SPDX 2.3 has no field of its own (default: %(default)s)")
     args = ap.parse_args()
 
     license_map = load_license_map(args.license_map)
@@ -443,6 +616,13 @@ def main():
     cpe_map = load_cpe_map(args.cpe_map)
     print(f"CPE map: {len(cpe_map)} entr"
           f"{'y' if len(cpe_map) == 1 else 'ies'} from {args.cpe_map}")
+
+    version_map = load_version_map(args.version_map)
+    print(f"version map: {len(version_map['components'])} component entr"
+          f"{'y' if len(version_map['components']) == 1 else 'ies'}, "
+          f"{len(version_map['prefixes'])} name prefix(es), "
+          f"{len(version_map['file_prefixes'])} file prefix(es), "
+          f"default {version_map['default'] or '(none)'}")
 
     src = args.sbom_dir
     docs = sorted(f for f in os.listdir(src) if f.endswith(".spdx"))
@@ -455,29 +635,34 @@ def main():
         dst = os.path.join(src, "enriched")
         os.makedirs(dst, exist_ok=True)
 
-    totals = {"packages": 0, "supplier": 0, "license": 0, "purl": 0, "cpe": 0}
+    totals = {"packages": 0, "supplier": 0, "license": 0, "purl": 0, "cpe": 0,
+              "version": 0}
     skipped = []
     for doc in docs:
         with open(os.path.join(src, doc), encoding="utf-8") as f:
             text = f.read()
         new_text, stats = process_document(text, args.default_supplier, license_map,
-                                          cpe_map, skipped)
+                                          cpe_map, version_map, args.creator,
+                                          args.document_version, skipped)
         with open(os.path.join(dst, doc), "w", encoding="utf-8", newline="\n") as f:
             f.write(new_text)
         print(f"{doc:22} {stats['packages']:4d} pkg | "
-              f"+{stats['supplier']:4d} supplier  +{stats['license']:4d} license  "
+              f"+{stats['version']:4d} version  +{stats['supplier']:4d} supplier  "
+              f"+{stats['license']:4d} license  "
               f"+{stats['purl']:4d} purl  +{stats['cpe']:4d} cpe")
         for k in totals:
             totals[k] += stats[k]
 
     print(f"{'TOTAL':22} {totals['packages']:4d} pkg | "
-          f"+{totals['supplier']:4d} supplier  +{totals['license']:4d} license  "
+          f"+{totals['version']:4d} version  +{totals['supplier']:4d} supplier  "
+          f"+{totals['license']:4d} license  "
           f"+{totals['purl']:4d} purl  +{totals['cpe']:4d} cpe")
 
     # A mapped module that moved off its verified revision is not an error, but
-    # it is the one thing that silently costs CVE coverage, so say it out loud.
+    # it is the one thing that silently costs a version or CVE match, so say it
+    # out loud.
     for reason in skipped:
-        print(f"CPE map skip (revision moved): {reason}")
+        print(f"map skip (revision moved): {reason}")
 
     update_external_refs(dst)
     check_typed_suppliers(dst)
